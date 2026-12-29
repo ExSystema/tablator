@@ -22,14 +22,16 @@ button.ghost{background:#e4e8ee;color:#223}
 #top .logo{font-size:15px;white-space:nowrap}
 #top .grow{flex:1}
 #top button{min-width:40px}
+@media(max-width:560px){#top .lname{display:none}}
 #bPlay{background:var(--ok)} #bPlay.playing{background:var(--bad)}
 
 /* barre des tablatures du morceau */
 #trackbar{flex:none;display:flex;gap:6px;align-items:center;padding:5px 8px;background:#1a2433;white-space:nowrap}
 #tlist{position:relative;flex:1;min-width:0;display:flex;gap:6px;overflow-x:auto;-webkit-overflow-scrolling:touch}
-#trackbar button{flex:none;min-height:36px;border:1px solid #3b4d68;background:#2b3c57;color:#fff;border-radius:9px;padding:4px 13px;font-size:14px}
-#trackbar button.on{background:var(--acc);border-color:var(--acc);font-weight:600}
-#trackbar button.tadd{background:var(--warn);border-color:var(--warn);color:#fff}
+#trackbar button{flex:none;min-height:38px;border:1px solid #3b4d68;background:#2b3c57;color:#fff;border-radius:9px;padding:4px 12px;font-size:14px}
+#trackbar .songpill{max-width:34%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:999px;background:#33465c;font-weight:600}
+#trackSel{flex:1;min-width:0;min-height:38px;border:1px solid #3b4d68;background:#2b3c57;color:#fff;border-radius:9px;padding:4px 8px;font-size:14px}
+#trackbar button.tadd{background:var(--warn);border-color:var(--warn);font-size:20px;font-weight:700;padding:2px 14px}
 
 /* feuille */
 #scroll{flex:1;overflow:auto;padding:10px;-webkit-overflow-scrolling:touch}
@@ -96,10 +98,11 @@ table.help{border-collapse:collapse;font-size:13px;width:100%}table.help td{padd
 <body>
 
 <header id="top">
-  <span class="logo">♬ Tablatures Pro</span><span class="grow"></span>
+  <span class="logo">♬<span class="lname"> Tablatures Pro</span></span><span class="grow"></span>
   <button id="bUndo" onclick="undo()" title="Annuler (Ctrl+Z)">↶</button>
   <button id="bRedo" onclick="redo()" title="Rétablir (Ctrl+Y)">↷</button>
   <button id="bPlay" onclick="togglePlay()" title="Lecture depuis la mesure sélectionnée">▶</button>
+  <button id="bPlayOpt" onclick="openPlayMenu()" title="Choisir ce qui est joué à la lecture">🔊</button>
   <button onclick="zoom(-1)" title="Réduire">A−</button>
   <button onclick="zoom(1)" title="Agrandir">A+</button>
   <button onclick="openMenu()">☰</button>
@@ -395,7 +398,7 @@ function mutate(fn,key){
   const snap=snapStr(),now=Date.now();
   if(!(key&&key===lastKey&&now-lastT<1200)){hist.push(snap);if(hist.length>150)hist.shift();}
   lastKey=key||'';lastT=now;redoSt.length=0;
-  fn();syncShared();clampSel();render();scheduleSave();updateUndo();
+  fn();syncShared();updatePill();clampSel();render();scheduleSave();updateUndo();
 }
 function undo(){if(!hist.length){toast('Rien à annuler');return;}redoSt.push(snapStr());restoreSnap(hist.pop());lastKey='';afterLoad(false);}
 function redo(){if(!redoSt.length)return;hist.push(snapStr());restoreSnap(redoSt.pop());lastKey='';afterLoad(false);}
@@ -424,11 +427,11 @@ function guessInst(t){
   if(t.length===7)return 'guitar7';if(t.length===5)return 'bass5';if(t.length===4)return t[t.length-1]<45?'bass4':'uke';return 'guitar';
 }
 const uid=()=>Math.random().toString(36).slice(2,9);
-function wrapSong(d,inst,name){inst=inst||guessInst(d.meta.tuning);return{v:3,active:0,tracks:[{id:uid(),name:name||INSTR[inst].label,inst,mute:false,doc:d}]};}
+function wrapSong(d,inst,name){inst=inst||guessInst(d.meta.tuning);return{v:3,active:0,playOne:false,tracks:[{id:uid(),name:name||INSTR[inst].label,inst,mute:false,doc:d}]};}
 function normalizeSong(o){
   let r;
   if(o&&Array.isArray(o.tracks)&&o.tracks.length){
-    r={v:3,active:+o.active||0,tracks:o.tracks.map(t=>{const d=normalizeDoc(t.doc||t),inst=INSTR[t.inst]?t.inst:guessInst(d.meta.tuning);
+    r={v:3,active:+o.active||0,playOne:!!o.playOne,tracks:o.tracks.map(t=>{const d=normalizeDoc(t.doc||t),inst=INSTR[t.inst]?t.inst:guessInst(d.meta.tuning);
       return{id:t.id||uid(),name:String(t.name||INSTR[inst].label),inst,mute:!!t.mute,doc:d};})};
   }else r=wrapSong(normalizeDoc(o));
   r.active=Math.max(0,Math.min(r.active,r.tracks.length-1));
@@ -462,12 +465,15 @@ function mkTrackDoc(inst,n,struct){
     }});
   return d;
 }
+function songLabel(){return '🎵 '+(doc.meta.title||'Sans titre')+' ▾';}
 function renderTrackBar(){
   const b=$('trackbar');if(!b||!song)return;
-  b.innerHTML='<div id="tlist">'+song.tracks.map((t,i)=>`<button class="tchip${i===song.active?' on':''}" onclick="trackTap(${i})">${INSTR[t.inst].icon} ${esc(t.name)}${t.mute?' 🔇':''}${i===song.active?' ⚙':''}</button>`).join('')+'</div><button class="tadd" onclick="openAddTrack()">＋ Tablature</button>';
-  const l=$('tlist'),on=l.querySelector('.on');if(on&&(on.offsetLeft<l.scrollLeft||on.offsetLeft+on.offsetWidth>l.scrollLeft+l.clientWidth))l.scrollLeft=Math.max(0,on.offsetLeft-8);
+  b.innerHTML=`<button id="songpill" class="songpill" onclick="openLib()" title="Mes morceaux">${esc(songLabel())}</button>
+  <select id="trackSel" aria-label="Tablature (instrument)" onchange="switchTrack(+this.value)">${song.tracks.map((t,i)=>`<option value="${i}" ${i===song.active?'selected':''}>${INSTR[t.inst].icon} ${esc(t.name)}${t.name===INSTR[t.inst].label?'':' · '+INSTR[t.inst].label}${t.mute?' 🔇':''}</option>`).join('')}</select>
+  <button class="tgear" onclick="openTrackMenu()" title="Options de cette tablature">⚙</button>
+  <button class="tadd" onclick="openAddTrack()" title="Ajouter une tablature (un instrument)">＋</button>`;
 }
-function trackTap(i){if(i===song.active)openTrackMenu();else switchTrack(i);}
+function updatePill(){const e=$('songpill');if(e)e.textContent=songLabel();}
 function switchTrack(i){
   if(i===song.active||!song.tracks[i])return;
   if(playing)stopPlay();
@@ -499,6 +505,17 @@ function confirmAddTrack(){
   });
   syncHeader();toast('Tablature « '+curTrack().name+' » ajoutée');
 }
+function openPlayMenu(){
+  const one=!!song.playOne;
+  modal(`<h3>🔊 Que jouer à la lecture ?</h3>
+  <label class="inline"><input type="radio" name="pm" ${one?'':'checked'} onchange="setPlayMode(false)"> Tout ensemble (les tablatures cochées ci-dessous)</label>
+  <label class="inline"><input type="radio" name="pm" ${one?'checked':''} onchange="setPlayMode(true)"> Seulement la tablature affichée : « ${esc(curTrack().name)} »</label>
+  <p style="margin:10px 0 4px;${one?'opacity:.45':''}">Tablatures jouées en mode « tout ensemble » :</p>
+  <div style="${one?'opacity:.45':''}">${song.tracks.map((t,i)=>`<label class="inline"><input type="checkbox" ${t.mute?'':'checked'} onchange="togglePlayed(${i},this.checked)"> ${INSTR[t.inst].icon} ${esc(t.name)}${i===song.active?' (affichée)':''}</label>`).join('')}</div>
+  <div class="mrow"><button class="ok" onclick="closeModal()">OK</button></div>`);
+}
+function setPlayMode(one){song.playOne=!!one;scheduleSave();openPlayMenu();}
+function togglePlayed(i,on){song.tracks[i].mute=!on;renderTrackBar();scheduleSave();}
 function openTrackMenu(){
   const t=curTrack(),hasNotes=doc.measures.some(m=>m.cols.some(c=>c.n.some(Boolean)));
   modal(`<h3>⚙️ Tablature « ${esc(t.name)} »</h3>
@@ -1008,7 +1025,7 @@ function openMenu(){
   <button onclick="openLegacy()">🕮 Anciennes sauvegardes</button>
   <button onclick="openOptions()">⚙️ Options</button>
   <button onclick="openHelp()">❓ Aide &amp; raccourcis</button>
-  </div><div style="text-align:center;font-size:11px;color:#888;margin-top:6px">Version du 29 déc. 2026 · plusieurs tablatures par morceau</div><div class="mrow"><button class="ghost" onclick="closeModal()">Fermer</button></div>`);
+  </div><div style="text-align:center;font-size:11px;color:#888;margin-top:6px">Version du 29 déc. 2026 · plusieurs tablatures · pastille du morceau · menu des instruments · lecture au choix</div><div class="mrow"><button class="ghost" onclick="closeModal()">Fermer</button></div>`);
 }
 function askNew(){
   modal(`<h3>✨ Nouveau morceau</h3><p>Le morceau actuel (avec toutes ses tablatures) sera remplacé ; une copie de secours est gardée automatiquement. Pour ajouter une tablature au morceau actuel, utilisez « ＋ Tablature ».</p>
@@ -1024,7 +1041,9 @@ function confirmNew(){
 }
 function openLib(){
   const lib=JSON.parse(LS.get('tabpro.lib')||'{}'),keys=Object.keys(lib);
-  modal(`<h3>📚 Mes morceaux</h3>${keys.length?keys.map(k=>`<div class="libitem"><button data-k="${esc(k)}" onclick="loadLib(this.dataset.k)">${esc(k)}</button><button class="bad" data-k="${esc(k)}" onclick="delLib(this.dataset.k)">🗑</button></div>`).join(''):'<p>Aucune tablature enregistrée dans la liste.</p>'}
+  modal(`<h3>🎵 ${esc(doc.meta.title||'Sans titre')}</h3>
+  <div class="grid"><button onclick="saveLibAsk()">💾 Enregistrer ce morceau</button><button onclick="askNew()">✨ Nouveau morceau</button></div>
+  <h3 style="margin-top:12px">📚 Mes morceaux</h3>${keys.length?keys.map(k=>`<div class="libitem"><button data-k="${esc(k)}" onclick="loadLib(this.dataset.k)">${esc(k)}</button><button class="bad" data-k="${esc(k)}" onclick="delLib(this.dataset.k)">🗑</button></div>`).join(''):'<p>Aucun morceau enregistré pour l\'instant.</p>'}
   ${LS.get('tabpro.backup')?'<div class="libitem"><button onclick="loadBackup()">↩︎ Restaurer la dernière copie de secours</button></div>':''}
   <div class="mrow"><button class="ghost" onclick="closeModal()">Fermer</button></div>`);
 }
@@ -1140,6 +1159,7 @@ function openHelp(){
   <table class="help">
   <tr><td>Barre du haut</td><td>une pastille par tablature du morceau : touchez-en une pour l'afficher, retouchez la pastille active pour la renommer, changer d'instrument, couper le son, dupliquer ou supprimer ; « ＋ Tablature » en ajoute une</td></tr>
   <tr><td>↓ ↑ ⊙ (panneau Rythme)</td><td>sous la portée : coup de gratte vers le bas / vers le haut / accord pincé (cordes jouées ensemble sans gratter)</td></tr>
+  <tr><td>🔊 (barre du haut)</td><td>choisir ce qui est joué à la lecture : tout ensemble (tablatures cochées) ou seulement la tablature affichée</td></tr>
   <tr><td>0–9</td><td>numéro de case (2 chiffres rapides : 12)</td></tr>
   <tr><td>x</td><td>note étouffée</td></tr>
   <tr><td>← → ↑ ↓</td><td>déplacer le curseur</td></tr>
@@ -1394,8 +1414,9 @@ function startPlay(){
     if(!doc.measures.length)return;
     const{evs,total:tt}=buildPlay(Math.min(sel.m,doc.measures.length-1));
     if(ti===song.active)mine=evs;
-    if(!tr.mute||ti===song.active)total=Math.max(total,tt);
-    if(tr.mute)return;
+    const silent=song.playOne?(ti!==song.active):tr.mute;
+    if(!silent||ti===song.active)total=Math.max(total,tt);
+    if(silent)return;
     const last=[];
     evs.forEach(ev=>{
       if(!ev.c.rest)ev.c.n.forEach((cell,si)=>{
@@ -1411,7 +1432,7 @@ function startPlay(){
   }));
   if(!mine||!mine.length)return;
   playing=true;playEvs=mine;playT0=t0;playTotal=total;$('bPlay').textContent='⏹';$('bPlay').classList.add('playing');
-  if(song.tracks.length>1)toast('Lecture : '+song.tracks.filter(t=>!t.mute).length+' tablature(s) ensemble');
+  if(song.tracks.length>1)toast(song.playOne?'Lecture : « '+curTrack().name+' » seule':'Lecture : '+song.tracks.filter(t=>!t.mute).length+' tablature(s) ensemble');
   let k=0;
   const tick=()=>{
     if(!playing)return;
