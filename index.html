@@ -24,6 +24,13 @@ button.ghost{background:#e4e8ee;color:#223}
 #top button{min-width:40px}
 #bPlay{background:var(--ok)} #bPlay.playing{background:var(--bad)}
 
+/* barre des tablatures du morceau */
+#trackbar{flex:none;display:flex;gap:6px;align-items:center;padding:5px 8px;background:#1a2433;white-space:nowrap}
+#tlist{position:relative;flex:1;min-width:0;display:flex;gap:6px;overflow-x:auto;-webkit-overflow-scrolling:touch}
+#trackbar button{flex:none;min-height:36px;border:1px solid #3b4d68;background:#2b3c57;color:#fff;border-radius:9px;padding:4px 13px;font-size:14px}
+#trackbar button.on{background:var(--acc);border-color:var(--acc);font-weight:600}
+#trackbar button.tadd{background:var(--warn);border-color:var(--warn);color:#fff}
+
 /* feuille */
 #scroll{flex:1;overflow:auto;padding:10px;-webkit-overflow-scrolling:touch}
 #paper{background:#fff;border-radius:6px;padding:12px 10px 40px;box-shadow:0 2px 12px rgba(0,0,0,.45);max-width:1100px;margin:0 auto;min-height:60%}
@@ -97,6 +104,7 @@ table.help{border-collapse:collapse;font-size:13px;width:100%}table.help td{padd
   <button onclick="zoom(1)" title="Agrandir">A+</button>
   <button onclick="openMenu()">☰</button>
 </header>
+<div id="trackbar"></div>
 
 <main id="scroll">
   <div id="paper">
@@ -146,6 +154,11 @@ table.help{border-collapse:collapse;font-size:13px;width:100%}table.help td{padd
       <button id="bTri" class="sm" onclick="toggleCol('tri')">Triolet 3</button>
       <button id="bRest" class="sm" onclick="toggleCol('rest')">Silence</button>
       <button id="bScope" class="sm" onclick="toggleScope()">Colonne seule</button>
+    </div>
+    <div class="row">
+      <button id="s-d" class="sm" onclick="setStroke('d')">↓ Gratté bas</button>
+      <button id="s-u" class="sm" onclick="setStroke('u')">↑ Gratté haut</button>
+      <button id="s-pk" class="sm" onclick="setStroke('pk')">⊙ Pincé (non gratté)</button>
     </div>
   </div>
 
@@ -283,7 +296,7 @@ const tsParts=ts=>{const m=/^(\d+)\/(\d+)$/.exec(ts||'4/4');return m?[+m[1],+m[2
 const tsBeats=ts=>{const[n,d]=tsParts(ts);return n*4/d;};
 const colBeats=c=>DUR[c.d]*(c.dot?1.5:1)*(c.tri?2/3:1);
 const cellText=c=>{let t=String(c.f);if(c.hm)t='<'+t+'>';if(c.g)t='('+t+')';return t;};
-const blankCol=(d,tri)=>({n:Array(N()).fill(null),d:d||'e',dot:false,tri:!!tri,rest:false,ch:'',mk:''});
+const blankCol=(d,tri)=>({n:Array(N()).fill(null),d:d||'e',dot:false,tri:!!tri,rest:false,ch:'',mk:'',st:''});
 function newMeasure(ts,dur){
   const k=Math.max(1,Math.round(tsBeats(ts)/DUR[dur]));
   const m={cols:[],label:'',ts:'',rs:false,re:false,rc:2,volta:'',br:false,tempo:0,ly:''};
@@ -365,7 +378,7 @@ function normalizeDoc(o){
     const mig=[];m.cols=(Array.isArray(m.cols)?m.cols:[]).filter(Boolean);
     if(!m.cols.length)m.cols=[{n:[],d:'q'}];
     m.cols.forEach(c=>{
-      c.d=DUR[c.d]?c.d:'e';c.dot=!!c.dot;c.tri=!!c.tri;c.rest=!!c.rest;c.ch=c.ch||'';c.mk=c.mk||'';if(c.ly)mig.push(String(c.ly));delete c.ly;
+      c.d=DUR[c.d]?c.d:'e';c.dot=!!c.dot;c.tri=!!c.tri;c.rest=!!c.rest;c.ch=c.ch||'';c.mk=c.mk||'';c.st=(c.st==='d'||c.st==='u'||c.st==='pk')?c.st:'';if(c.ly)mig.push(String(c.ly));delete c.ly;
       const src=Array.isArray(c.n)?c.n:[];c.n=[];
       for(let i=0;i<n;i++){const x=src[i];c.n.push(x&&x.f!==undefined&&x.f!==''?Object.assign({},x,{f:String(x.f)}):null);}
     });
@@ -377,15 +390,15 @@ function normalizeDoc(o){
 /* =====================  HISTORIQUE / SAUVEGARDE AUTO  ===================== */
 const LS={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v);return true}catch(e){return false}},del(k){try{localStorage.removeItem(k)}catch(e){}}};
 let saveT=null;
-function scheduleSave(){clearTimeout(saveT);saveT=setTimeout(()=>{LS.set('tabpro.current',JSON.stringify(doc));},400);}
+function scheduleSave(){clearTimeout(saveT);saveT=setTimeout(()=>{LS.set('tabpro.current',snapStr());},400);}
 function mutate(fn,key){
-  const snap=JSON.stringify(doc),now=Date.now();
+  const snap=snapStr(),now=Date.now();
   if(!(key&&key===lastKey&&now-lastT<1200)){hist.push(snap);if(hist.length>150)hist.shift();}
   lastKey=key||'';lastT=now;redoSt.length=0;
-  fn();clampSel();render();scheduleSave();updateUndo();
+  fn();syncShared();clampSel();render();scheduleSave();updateUndo();
 }
-function undo(){if(!hist.length){toast('Rien à annuler');return;}redoSt.push(JSON.stringify(doc));doc=JSON.parse(hist.pop());lastKey='';afterLoad(false);}
-function redo(){if(!redoSt.length)return;hist.push(JSON.stringify(doc));doc=JSON.parse(redoSt.pop());lastKey='';afterLoad(false);}
+function undo(){if(!hist.length){toast('Rien à annuler');return;}redoSt.push(snapStr());restoreSnap(hist.pop());lastKey='';afterLoad(false);}
+function redo(){if(!redoSt.length)return;hist.push(snapStr());restoreSnap(redoSt.pop());lastKey='';afterLoad(false);}
 function updateUndo(){$('bUndo').style.opacity=hist.length?1:.4;$('bRedo').style.opacity=redoSt.length?1:.4;}
 function afterLoad(reset){
   if(reset){hist=[];redoSt=[];sel={m:0,c:0,s:0};lastKey='';}
@@ -395,6 +408,135 @@ function clampSel(){
   sel.m=Math.max(0,Math.min(sel.m,doc.measures.length-1));
   sel.c=Math.max(0,Math.min(sel.c,doc.measures[sel.m].cols.length-1));
   sel.s=Math.max(0,Math.min(sel.s,N()-1));
+}
+/* =====================  MORCEAU & TABLATURES  ===================== */
+let song=null;
+const INSTR={
+ guitar:{label:'Guitare',icon:'🎸',tuning:TUNINGS['Standard (E A D G B E)']},
+ guitar7:{label:'Guitare 7 cordes',icon:'🎸',tuning:TUNINGS['Guitare 7 cordes (B…E)']},
+ bass4:{label:'Basse',icon:'🎸',tuning:TUNINGS['Basse 4 cordes']},
+ bass5:{label:'Basse 5 cordes',icon:'🎸',tuning:TUNINGS['Basse 5 cordes']},
+ uke:{label:'Ukulélé',icon:'🪕',tuning:TUNINGS['Ukulélé (G C E A)']},
+ mando:{label:'Mandoline',icon:'🎻',tuning:[76,69,62,55]}
+};
+function guessInst(t){
+  const j=JSON.stringify(t);for(const k in INSTR)if(JSON.stringify(INSTR[k].tuning)===j)return k;
+  if(t.length===7)return 'guitar7';if(t.length===5)return 'bass5';if(t.length===4)return t[t.length-1]<45?'bass4':'uke';return 'guitar';
+}
+const uid=()=>Math.random().toString(36).slice(2,9);
+function wrapSong(d,inst,name){inst=inst||guessInst(d.meta.tuning);return{v:3,active:0,tracks:[{id:uid(),name:name||INSTR[inst].label,inst,mute:false,doc:d}]};}
+function normalizeSong(o){
+  let r;
+  if(o&&Array.isArray(o.tracks)&&o.tracks.length){
+    r={v:3,active:+o.active||0,tracks:o.tracks.map(t=>{const d=normalizeDoc(t.doc||t),inst=INSTR[t.inst]?t.inst:guessInst(d.meta.tuning);
+      return{id:t.id||uid(),name:String(t.name||INSTR[inst].label),inst,mute:!!t.mute,doc:d};})};
+  }else r=wrapSong(normalizeDoc(o));
+  r.active=Math.max(0,Math.min(r.active,r.tracks.length-1));
+  const m0=r.tracks[0].doc.meta;r.tracks.forEach(t=>{const x=t.doc.meta;x.title=m0.title;x.artist=m0.artist;x.site=m0.site;x.tempo=m0.tempo;});
+  return r;
+}
+const link=()=>{doc=song.tracks[song.active].doc;};
+function setSong(r){song=r;link();}
+const curTrack=()=>song.tracks[song.active];
+function withDoc(d,fn){const k=doc;doc=d;try{return fn();}finally{doc=k;}}
+function syncShared(){const m=doc.meta;song.tracks.forEach(t=>{if(t.doc!==doc){const x=t.doc.meta;x.title=m.title;x.artist=m.artist;x.site=m.site;x.tempo=m.tempo;}});}
+const snapStr=()=>JSON.stringify(song);
+function restoreSnap(str){
+  const a=song.active,n=song.tracks.length,r=JSON.parse(str);
+  r.active=(r.tracks.length===n)?Math.min(a,n-1):Math.min(r.active,r.tracks.length-1);setSong(r);
+}
+function uniqueName(base,except){
+  const names=song.tracks.filter(t=>t!==except).map(t=>t.name);if(!names.includes(base))return base;
+  let k=2;while(names.includes(base+' '+k))k++;return base+' '+k;
+}
+function mkTrackDoc(inst,n,struct){
+  const I=INSTR[inst]||INSTR.guitar,src=doc;n=Math.max(1,n);
+  const d=makeDoc(0,I.tuning,src.meta.ts);
+  Object.assign(d.meta,{title:src.meta.title,artist:src.meta.artist,site:src.meta.site,tempo:src.meta.tempo,rhythm:src.meta.rhythm});
+  withDoc(d,()=>{let ts=d.meta.ts;
+    for(let i=0;i<n;i++){
+      const sm=struct&&src.measures[i];if(sm&&sm.ts)ts=sm.ts;
+      const m=newMeasure(ts,'e');
+      if(sm){m.ts=sm.ts||'';m.label=sm.label||'';m.rs=!!sm.rs;m.re=!!sm.re;m.rc=sm.rc||2;m.volta=sm.volta||'';m.br=!!sm.br;m.tempo=sm.tempo||0;}
+      d.measures.push(m);
+    }});
+  return d;
+}
+function renderTrackBar(){
+  const b=$('trackbar');if(!b||!song)return;
+  b.innerHTML='<div id="tlist">'+song.tracks.map((t,i)=>`<button class="tchip${i===song.active?' on':''}" onclick="trackTap(${i})">${INSTR[t.inst].icon} ${esc(t.name)}${t.mute?' 🔇':''}${i===song.active?' ⚙':''}</button>`).join('')+'</div><button class="tadd" onclick="openAddTrack()">＋ Tablature</button>';
+  const l=$('tlist'),on=l.querySelector('.on');if(on&&(on.offsetLeft<l.scrollLeft||on.offsetLeft+on.offsetWidth>l.scrollLeft+l.clientWidth))l.scrollLeft=Math.max(0,on.offsetLeft-8);
+}
+function trackTap(i){if(i===song.active)openTrackMenu();else switchTrack(i);}
+function switchTrack(i){
+  if(i===song.active||!song.tracks[i])return;
+  if(playing)stopPlay();
+  song.active=i;link();sel.c=0;clampSel();syncHeader();render();scheduleSave();
+}
+function openAddTrack(){
+  let lib={};try{lib=JSON.parse(LS.get('tabpro.lib')||'{}');}catch(e){}
+  const keys=Object.keys(lib),ci=curTrack().inst,auto=uniqueName(INSTR[ci].label);
+  modal(`<h3>＋ Ajouter une tablature</h3>
+  <p>Le morceau « ${esc(doc.meta.title)} » compte ${song.tracks.length} tablature${song.tracks.length>1?'s':''}. Chaque tablature a son instrument, et vous pouvez en ajouter plusieurs du même instrument (par exemple guitare rythmique et guitare lead).</p>
+  <label>Instrument<select id="tI" onchange="addAuto()">${Object.keys(INSTR).map(k=>`<option value="${k}" ${k===ci?'selected':''}>${INSTR[k].label}</option>`).join('')}</select></label>
+  <label>Nom de la tablature<input type="text" id="tN" value="${esc(auto)}" data-auto="${esc(auto)}"></label>
+  <label>Nombre de mesures<input type="number" id="tM" min="1" max="400" value="${doc.measures.length}"></label>
+  <label class="inline"><input type="checkbox" id="tS" checked> Reprendre la structure de la tablature actuelle (sections, reprises, tempo)</label>
+  ${keys.length?`<label>… ou partir d'un morceau de ma liste<select id="tL"><option value="">— Tablature vide —</option>${keys.map(k=>`<option value="${esc(k)}">${esc(k)}</option>`).join('')}</select></label><p style="font-size:12px;color:#666">Si vous en choisissez un, ses tablatures sont ajoutées telles quelles (instrument et mesures repris de ce morceau).</p>`:''}
+  <div class="mrow"><button class="ghost" onclick="closeModal()">Annuler</button><button class="ok" onclick="confirmAddTrack()">Ajouter</button></div>`);
+}
+function addAuto(){const n=$('tN'),k=$('tI').value;if(n.value===n.dataset.auto){n.value=n.dataset.auto=uniqueName(INSTR[k].label);}}
+function confirmAddTrack(){
+  const inst=$('tI').value,name=($('tN').value||'').trim(),n=Math.max(1,Math.min(400,+$('tM').value||1)),st=$('tS').checked,lk=$('tL')?$('tL').value:'';
+  let add=[];
+  if(lk){try{const r=normalizeSong(JSON.parse(JSON.parse(LS.get('tabpro.lib'))[lk].doc));add=r.tracks.map(t=>({id:uid(),name:r.tracks.length===1?lk:t.name,inst:t.inst,mute:false,doc:t.doc}));}catch(e){toast('Morceau illisible');return;}}
+  else add=[{id:uid(),name:name||INSTR[inst].label,inst,mute:false,doc:mkTrackDoc(inst,n,st)}];
+  closeModal();if(playing)stopPlay();
+  mutate(()=>{
+    const first=song.tracks.length;
+    add.forEach(t=>{t.name=uniqueName(t.name);song.tracks.push(t);});
+    song.active=first;link();sel.c=0;
+  });
+  syncHeader();toast('Tablature « '+curTrack().name+' » ajoutée');
+}
+function openTrackMenu(){
+  const t=curTrack(),hasNotes=doc.measures.some(m=>m.cols.some(c=>c.n.some(Boolean)));
+  modal(`<h3>⚙️ Tablature « ${esc(t.name)} »</h3>
+  <label>Nom<input type="text" id="tmN" value="${esc(t.name)}"></label>
+  <label>Instrument<select id="tmI">${Object.keys(INSTR).map(k=>`<option value="${k}" ${k===t.inst?'selected':''}>${INSTR[k].label}</option>`).join('')}</select></label>
+  <label class="inline"><input type="checkbox" id="tmT" ${hasNotes?'':'checked'}> Adapter aussi l'accordage au nouvel instrument</label>
+  <p style="font-size:12px;color:#666;margin:0 0 6px">Si le nombre de cordes diminue, les notes des cordes en trop sont perdues (↶ pour annuler).</p>
+  <label class="inline"><input type="checkbox" id="tmM" ${t.mute?'checked':''}> 🔇 Muet à la lecture</label>
+  <div class="grid"><button onclick="moveTrack(-1)">◀ Déplacer à gauche</button><button onclick="moveTrack(1)">Déplacer à droite ▶</button><button onclick="dupTrack()">⧉ Dupliquer</button><button class="bad" onclick="askDelTrack()">🗑 Supprimer</button></div>
+  <div class="mrow"><button class="ghost" onclick="closeModal()">Annuler</button><button class="ok" onclick="applyTrackMenu()">Appliquer</button></div>`);
+}
+function applyTrackMenu(){
+  const t=curTrack(),inst=$('tmI').value,name=($('tmN').value||'').trim()||INSTR[inst].label,adapt=$('tmT').checked&&inst!==t.inst,mute=$('tmM').checked;
+  closeModal();
+  mutate(()=>{
+    t.name=uniqueName(name,t);t.inst=inst;t.mute=mute;
+    if(adapt){const tu=INSTR[inst].tuning.slice();doc.meta.tuning=tu;doc.measures.forEach(m=>m.cols.forEach(c=>{const a=c.n.slice(0,tu.length);while(a.length<tu.length)a.push(null);c.n=a;}));}
+  });
+  syncHeader();
+}
+function moveTrack(d){
+  const i=song.active,j=i+d;if(j<0||j>=song.tracks.length){toast('Déjà au bout de la liste');return;}
+  closeModal();mutate(()=>{const[t]=song.tracks.splice(i,1);song.tracks.splice(j,0,t);song.active=j;link();});syncHeader();
+}
+function dupTrack(){
+  closeModal();
+  mutate(()=>{const t=curTrack(),c={id:uid(),name:uniqueName(t.name+' (copie)'),inst:t.inst,mute:false,doc:JSON.parse(JSON.stringify(t.doc))};song.tracks.splice(song.active+1,0,c);song.active++;link();});
+  syncHeader();toast('Tablature dupliquée');
+}
+function askDelTrack(){
+  if(song.tracks.length<2){toast('Un morceau garde au moins une tablature');return;}
+  modal(`<h3>🗑 Supprimer la tablature ?</h3><p>« ${esc(curTrack().name)} » sera supprimée du morceau. Vous pouvez annuler avec ↶.</p>
+  <div class="mrow"><button class="ghost" onclick="closeModal()">Non</button><button class="bad" onclick="delTrack()">Supprimer</button></div>`);
+}
+function delTrack(){
+  closeModal();if(playing)stopPlay();
+  mutate(()=>{song.tracks.splice(song.active,1);song.active=Math.min(song.active,song.tracks.length-1);link();});
+  syncHeader();
 }
 const curM=()=>doc.measures[sel.m];
 const cur=()=>doc.measures[sel.m].cols[sel.c];
@@ -432,14 +574,15 @@ function layout(W,edit){
       const w=it.fixed+it.sum*f;
       sm.push({i:it.i,x,w,cols,showTs:it.showTs,ts:eff[it.i]});x+=w;
     });
-    let hasA=ri===0,hasB=false,hasL=false,hasC=false,bend=false;
+    let hasA=ri===0,hasB=false,hasL=false,hasC=false,hasS=false,bend=false;
     sm.forEach(s=>{const m=measures[s.i];if(m.label||m.volta||m.tempo>0)hasA=true;if(m.ly)hasL=true;
-      m.cols.forEach(c=>{if(c.ch)hasB=true;if(c.mk)hasC=true;c.n.forEach(cell=>{if(cell){if(cell.vb)hasC=true;if(cell.t==='b'||cell.t==='br'){hasC=true;bend=true;}}});});});
+      m.cols.forEach(c=>{if(c.ch)hasB=true;if(c.st)hasS=true;if(c.mk)hasC=true;c.n.forEach(cell=>{if(cell){if(cell.vb)hasC=true;if(cell.t==='b'||cell.t==='br'){hasC=true;bend=true;}}});});});
     let y=4;const sy={};
     if(hasA){sy.A=y;y+=18;}if(hasB){sy.B=y;y+=15;}if(hasL){sy.L=y;y+=15;}if(hasC){sy.C=y;y+=bend?26:18;}
     const top=y+8,bot=top+(n-1)*ss;
     const rTop=bot+9,rBot=rTop+18;
-    systems.push({ri,ms:sm,first:ri===0,xEnd:x,sy,staffTop:top,staffBottom:bot,rTop,rBot,showR,h:(showR?rBot+22:bot+12)+6});
+    const hBase=showR?rBot+22:bot+12;if(hasS)sy.S=hBase-2;
+    systems.push({ri,ms:sm,first:ri===0,xEnd:x,sy,staffTop:top,staffBottom:bot,rTop,rBot,showR,h:hBase+(hasS?20:0)+6});
   });
   return{systems,pos,eff};
 }
@@ -591,6 +734,12 @@ function sysInner(sys,edit){
     m.cols.forEach((c,ci)=>{
       const cx=mm.cols[ci].x,cw=mm.cols[ci].w;
       if(c.ch&&sy.B!==undefined)o.push(`<text x="${cx-5}" y="${sy.B+11}" font-size="11.5" font-weight="700" font-family="${F}">${esc(c.ch)}</text>`);
+      if(c.st&&sy.S!==undefined){
+        const sx=cx,y0=sy.S+3,y1=sy.S+17,st='stroke="#000" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"';
+        if(c.st==='d')o.push(`<path d="M${sx} ${y0}V${y1}M${sx-3.5} ${y1-4.5}L${sx} ${y1}L${sx+3.5} ${y1-4.5}" ${st}/>`);
+        else if(c.st==='u')o.push(`<path d="M${sx} ${y1}V${y0}M${sx-3.5} ${y0+4.5}L${sx} ${y0}L${sx+3.5} ${y0+4.5}" ${st}/>`);
+        else o.push(`<circle cx="${sx}" cy="${(y0+y1)/2}" r="4.4" ${st}/><circle cx="${sx}" cy="${(y0+y1)/2}" r="1.7" fill="#000"/>`);
+      }
       let vib=false;
       c.n.forEach((cell,si)=>{
         if(!cell)return;
@@ -709,6 +858,7 @@ function toggleFlag(f){
   mutate(()=>{cell[f]=!cell[f];if(!cell[f])delete cell[f];if(f==='g'&&cell.hm)delete cell.hm;if(f==='hm'&&cell.g)delete cell.g;},'flag');
 }
 function targets(){return scopeAll?curM().cols:[cur()];}
+function setStroke(k){const on=targets().every(c=>c.st===k);mutate(()=>{targets().forEach(c=>{c.st=on?'':k;});});}
 function setMark(k){const on=targets().every(c=>c.mk===k);mutate(()=>{targets().forEach(c=>{c.mk=on?'':k;});});}
 function setDur(d){defDur=d;mutate(()=>{targets().forEach(c=>{c.d=d;});});}
 function toggleCol(f){
@@ -776,7 +926,7 @@ function removeEmptyMeasures(){
   mutate(()=>{doc.measures=doc.measures.filter(m=>!measEmpty(m));sel.m=Math.min(sel.m,doc.measures.length-1);sel.c=0;});
   toast(n+' mesure(s) vide(s) supprimée(s)');
 }
-function clearMeasure(){mutate(()=>{curM().cols.forEach(c=>{c.n=c.n.map(()=>null);c.rest=false;c.ch='';c.mk='';});curM().ly='';});}
+function clearMeasure(){mutate(()=>{curM().cols.forEach(c=>{c.n=c.n.map(()=>null);c.rest=false;c.ch='';c.mk='';c.st='';});curM().ly='';});}
 function copyMeasure(){clip=JSON.stringify(curM());toast('Mesure copiée');}
 function pasteMeasure(){
   if(!clip){toast('Rien à coller');return;}
@@ -809,6 +959,7 @@ function refreshDock(){
   $('bScope').textContent=scopeAll?'Mesure entière':'Colonne seule';$('bScope').classList.toggle('warn',scopeAll);
   ['h','p','/','\\','b','br'].forEach(t=>{const e=document.getElementById('t-'+t);if(e)e.classList.toggle('on',cell.t===t);});
   $('t-vb').classList.toggle('on',!!cell.vb);$('t-g').classList.toggle('on',!!cell.g);$('t-hm').classList.toggle('on',!!cell.hm);
+  ['d','u','pk'].forEach(k=>{const e=$('s-'+k);if(e)e.classList.toggle('on',c.st===k);});
   $('m-pm').classList.toggle('on',c.mk==='pm');$('m-lr').classList.toggle('on',c.mk==='lr');
   document.querySelectorAll('[data-bv]').forEach(b=>b.classList.toggle('on',b.dataset.bv===(cell.bv||bendAmt)));
 }
@@ -830,6 +981,7 @@ function syncHeader(){
   if(![...$('fTs').options].some(o=>o.value===m.ts)){$('fTs').add(new Option(m.ts,m.ts));}
   $('fTs').value=m.ts;
   $('bTuning').textContent='Accordage : '+tuningLabel();
+  renderTrackBar();
 }
 const tuningLabel=()=>doc.meta.tuning.slice().reverse().map(midiName).join(' ');
 function bindHeader(){
@@ -843,22 +995,23 @@ function bindHeader(){
 /* =====================  MENU & MODALES  ===================== */
 function openMenu(){
   modal(`<h3>Menu</h3><div class="grid">
-  <button onclick="askNew()">✨ Nouvelle tablature</button>
-  <button onclick="openLib()">📚 Mes tablatures</button>
-  <button onclick="saveLibAsk()">💾 Enregistrer dans ma liste</button>
+  <button onclick="askNew()">✨ Nouveau morceau</button>
+  <button onclick="openAddTrack()">＋ Ajouter une tablature au morceau</button>
+  <button onclick="openLib()">📚 Mes morceaux</button>
+  <button onclick="saveLibAsk()">💾 Enregistrer le morceau</button>
   <button onclick="saveFile()">⬇️ Enregistrer un fichier (.json)</button>
   <button onclick="openFile()">📂 Ouvrir un fichier (.json)</button>
-  <button onclick="exportPDF()">📄 Télécharger le PDF</button>
-  <button onclick="printDoc()">🖨️ Imprimer / PDF vectoriel</button>
-  <button onclick="exportTxt()">🔤 Export texte (ASCII)</button>
+  <button onclick="askScope('pdf')">📄 Télécharger le PDF</button>
+  <button onclick="askScope('print')">🖨️ Imprimer / PDF vectoriel</button>
+  <button onclick="askScope('txt')">🔤 Export texte (ASCII)</button>
   <button onclick="openTranspose()">🎼 Transposer…</button>
   <button onclick="openLegacy()">🕮 Anciennes sauvegardes</button>
   <button onclick="openOptions()">⚙️ Options</button>
   <button onclick="openHelp()">❓ Aide &amp; raccourcis</button>
-  </div><div class="mrow"><button class="ghost" onclick="closeModal()">Fermer</button></div>`);
+  </div><div style="text-align:center;font-size:11px;color:#888;margin-top:6px">Version du 29 déc. 2026 · plusieurs tablatures par morceau</div><div class="mrow"><button class="ghost" onclick="closeModal()">Fermer</button></div>`);
 }
 function askNew(){
-  modal(`<h3>✨ Nouvelle tablature</h3><p>La tablature actuelle sera remplacée (une copie de secours est gardée automatiquement).</p>
+  modal(`<h3>✨ Nouveau morceau</h3><p>Le morceau actuel (avec toutes ses tablatures) sera remplacé ; une copie de secours est gardée automatiquement. Pour ajouter une tablature au morceau actuel, utilisez « ＋ Tablature ».</p>
   <label>Nombre de mesures<input type="number" id="nN" value="8" min="1" max="200"></label>
   <label>Signature<select id="nTs">${TS_LIST.map(t=>`<option ${t==='4/4'?'selected':''}>${t}</option>`).join('')}</select></label>
   <label>Instrument / accordage<select id="nTu">${Object.keys(TUNINGS).map(k=>`<option>${esc(k)}</option>`).join('')}</select></label>
@@ -866,25 +1019,33 @@ function askNew(){
 }
 function confirmNew(){
   const n=Math.max(1,Math.min(200,+$('nN').value||8)),tu=TUNINGS[$('nTu').value]||STD6,ts=$('nTs').value;
-  LS.set('tabpro.backup',JSON.stringify(doc));
-  doc=makeDoc(n,tu,ts);closeModal();afterLoad(true);toast('Nouvelle tablature créée');
+  LS.set('tabpro.backup',snapStr());
+  setSong(wrapSong(makeDoc(n,tu,ts)));closeModal();afterLoad(true);toast('Nouveau morceau créé');
 }
 function openLib(){
   const lib=JSON.parse(LS.get('tabpro.lib')||'{}'),keys=Object.keys(lib);
-  modal(`<h3>📚 Mes tablatures</h3>${keys.length?keys.map(k=>`<div class="libitem"><button data-k="${esc(k)}" onclick="loadLib(this.dataset.k)">${esc(k)}</button><button class="bad" data-k="${esc(k)}" onclick="delLib(this.dataset.k)">🗑</button></div>`).join(''):'<p>Aucune tablature enregistrée dans la liste.</p>'}
+  modal(`<h3>📚 Mes morceaux</h3>${keys.length?keys.map(k=>`<div class="libitem"><button data-k="${esc(k)}" onclick="loadLib(this.dataset.k)">${esc(k)}</button><button class="bad" data-k="${esc(k)}" onclick="delLib(this.dataset.k)">🗑</button></div>`).join(''):'<p>Aucune tablature enregistrée dans la liste.</p>'}
   ${LS.get('tabpro.backup')?'<div class="libitem"><button onclick="loadBackup()">↩︎ Restaurer la dernière copie de secours</button></div>':''}
   <div class="mrow"><button class="ghost" onclick="closeModal()">Fermer</button></div>`);
 }
-function loadLib(k){try{const lib=JSON.parse(LS.get('tabpro.lib')||'{}');LS.set('tabpro.backup',JSON.stringify(doc));doc=normalizeDoc(JSON.parse(lib[k].doc));closeModal();afterLoad(true);toast('« '+k+' » ouverte');}catch(e){toast('Fichier illisible');}}
-function loadBackup(){try{doc=normalizeDoc(JSON.parse(LS.get('tabpro.backup')));closeModal();afterLoad(true);toast('Copie de secours restaurée');}catch(e){toast('Copie illisible');}}
+function loadLib(k){try{const lib=JSON.parse(LS.get('tabpro.lib')||'{}');LS.set('tabpro.backup',snapStr());setSong(normalizeSong(JSON.parse(lib[k].doc)));closeModal();afterLoad(true);toast('« '+k+' » ouverte');}catch(e){toast('Fichier illisible');}}
+function loadBackup(){try{setSong(normalizeSong(JSON.parse(LS.get('tabpro.backup'))));closeModal();afterLoad(true);toast('Copie de secours restaurée');}catch(e){toast('Copie illisible');}}
 function delLib(k){const lib=JSON.parse(LS.get('tabpro.lib')||'{}');delete lib[k];LS.set('tabpro.lib',JSON.stringify(lib));openLib();}
-function saveLibAsk(){modal(`<h3>💾 Enregistrer dans ma liste</h3><label>Nom<input type="text" id="sName" value="${esc(doc.meta.title||'Ma tablature')}"></label><div class="mrow"><button class="ghost" onclick="closeModal()">Annuler</button><button class="ok" onclick="saveLib()">Enregistrer</button></div>`);}
+function saveLibAsk(){modal(`<h3>💾 Enregistrer le morceau</h3><label>Nom<input type="text" id="sName" value="${esc(doc.meta.title||'Mon morceau')}"></label><div class="mrow"><button class="ghost" onclick="closeModal()">Annuler</button><button class="ok" onclick="saveLib()">Enregistrer</button></div>`);}
 function saveLib(){
   const name=($('sName').value||'Sans titre').trim(),lib=JSON.parse(LS.get('tabpro.lib')||'{}');
-  lib[name]={t:Date.now(),doc:JSON.stringify(doc)};
+  lib[name]={t:Date.now(),doc:snapStr()};
   if(LS.set('tabpro.lib',JSON.stringify(lib))){closeModal();toast('Enregistré : '+name);}else toast('Mémoire du navigateur pleine : utilisez un fichier .json');
 }
-const fileBase=()=>(doc.meta.title||'tablature').replace(/[^\p{L}\p{N} ._-]+/gu,'').trim()||'tablature';
+const cleanName=x=>String(x||'').replace(/[^\p{L}\p{N} ._-]+/gu,'').trim();
+const fileBase=()=>cleanName(doc.meta.title)||'tablature';
+const exportBase=all=>(all||song.tracks.length<2)?fileBase():fileBase()+' - '+(cleanName(curTrack().name)||'tablature');
+function askScope(kind){
+  closeModal();
+  if(song.tracks.length<2){runExport(kind,false);return;}
+  modal(`<h3>Que voulez-vous exporter ?</h3><div class="grid"><button onclick="runExport('${kind}',false)">Cette tablature : ${esc(curTrack().name)}</button><button onclick="runExport('${kind}',true)">Tout le morceau (${song.tracks.length} tablatures)</button></div><div class="mrow"><button class="ghost" onclick="closeModal()">Annuler</button></div>`);
+}
+function runExport(kind,all){closeModal();({pdf:exportPDF,print:printDoc,txt:exportTxt})[kind](all);}
 function offerDownload(blob,name){
   const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();
   modal(`<h3>Fichier prêt</h3><p><b>${esc(name)}</b></p><p>Si le téléchargement n'a pas démarré tout seul, touchez le bouton ci-dessous.</p>
@@ -892,7 +1053,7 @@ function offerDownload(blob,name){
   <div class="mrow"><button class="ghost" onclick="closeModal()">Fermer</button></div>`);
 }
 async function saveFile(){
-  const blob=new Blob([JSON.stringify(doc,null,1)],{type:'application/json'}),name=fileBase()+'.json';
+  const blob=new Blob([JSON.stringify(song,null,1)],{type:'application/json'}),name=fileBase()+'.json';
   if(window.showSaveFilePicker){
     try{const h=await window.showSaveFilePicker({suggestedName:name,types:[{description:'Tablature',accept:{'application/json':['.json']}}]});const w=await h.createWritable();await w.write(blob);await w.close();closeModal();toast('Fichier enregistré');return;}
     catch(e){if(e&&e.name==='AbortError')return;}
@@ -903,7 +1064,7 @@ function openFile(){closeModal();$('fileIn').value='';$('fileIn').click();}
 $('fileIn').addEventListener('change',e=>{
   const f=e.target.files[0];if(!f)return;
   const r=new FileReader();
-  r.onload=()=>{try{const d=normalizeDoc(JSON.parse(r.result));LS.set('tabpro.backup',JSON.stringify(doc));doc=d;afterLoad(true);toast('« '+f.name+' » ouvert');}catch(err){modal(`<h3>Fichier non reconnu</h3><p>Ce fichier n'est pas une tablature de cette version (format .json « Tablatures Pro »).</p><div class="mrow"><button class="ghost" onclick="closeModal()">OK</button></div>`);}};
+  r.onload=()=>{try{const d=normalizeSong(JSON.parse(r.result));LS.set('tabpro.backup',snapStr());setSong(d);afterLoad(true);toast('« '+f.name+' » ouvert');}catch(err){modal(`<h3>Fichier non reconnu</h3><p>Ce fichier n'est pas une tablature de cette version (format .json « Tablatures Pro »).</p><div class="mrow"><button class="ghost" onclick="closeModal()">OK</button></div>`);}};
   r.readAsText(f);
 });
 function openLegacy(){
@@ -918,7 +1079,7 @@ function openLegacy(){
 function importLegacy(k){
   try{
     const raw=k==='__cur'?JSON.parse(LS.get('maTablatureEnCours')):JSON.parse(LS.get('mesTablaturesSauvegardees'))[k];
-    LS.set('tabpro.backup',JSON.stringify(doc));doc=normalizeDoc(raw);closeModal();afterLoad(true);toast('Tablature convertie');
+    LS.set('tabpro.backup',snapStr());setSong(wrapSong(normalizeDoc(raw)));closeModal();afterLoad(true);toast('Tablature convertie');
   }catch(e){toast('Conversion impossible');}
 }
 function openOptions(){
@@ -977,6 +1138,8 @@ function regenMeasure(){const d=$('mpFill').value;closeModal();mutate(()=>{const
 function openHelp(){
   modal(`<h3>❓ Aide</h3><p><b>Saisie :</b> touchez une case de la portée, puis tapez le numéro de case avec le clavier du bas (ou le clavier physique). Deux chiffres rapides = case 10 à 24.</p>
   <table class="help">
+  <tr><td>Barre du haut</td><td>une pastille par tablature du morceau : touchez-en une pour l'afficher, retouchez la pastille active pour la renommer, changer d'instrument, couper le son, dupliquer ou supprimer ; « ＋ Tablature » en ajoute une</td></tr>
+  <tr><td>↓ ↑ ⊙ (panneau Rythme)</td><td>sous la portée : coup de gratte vers le bas / vers le haut / accord pincé (cordes jouées ensemble sans gratter)</td></tr>
   <tr><td>0–9</td><td>numéro de case (2 chiffres rapides : 12)</td></tr>
   <tr><td>x</td><td>note étouffée</td></tr>
   <tr><td>← → ↑ ↓</td><td>déplacer le curseur</td></tr>
@@ -992,7 +1155,7 @@ function openHelp(){
   <tr><td>Insert</td><td>ajouter une colonne après</td></tr>
   <tr><td>Ctrl+Z / Ctrl+Y</td><td>annuler / rétablir</td></tr>
   <tr><td>Ctrl+C / Ctrl+V</td><td>copier / coller la mesure</td></tr>
-  <tr><td>Ctrl+D (Ctrl+Maj+D)</td><td>reprendre la mesure précédente (puis passer à la suivante)</td></tr>
+  <tr><td>D (Maj+D)</td><td>reprendre la mesure précédente (puis passer à la suivante)</td></tr>
   <tr><td>Ctrl+Entrée</td><td>lecture / arrêt</td></tr></table>
   <p><b>Lecture :</b> ▶ joue depuis la mesure sélectionnée (reprises et maisons comprises).</p>
   <p><b>Technique :</b> « H », « P » et les glissés relient la note à la suivante <i>sur la même corde</i>.</p>
@@ -1010,7 +1173,6 @@ document.addEventListener('keydown',e=>{
     else if(k==='y'||k==='Y'){redo();e.preventDefault();}
     else if(k==='c'||k==='C'){copyMeasure();e.preventDefault();}
     else if(k==='v'||k==='V'){pasteMeasure();e.preventDefault();}
-    else if(k==='d'||k==='D'){repeatPrev(e.shiftKey);e.preventDefault();}
     else if(k==='Enter'){togglePlay();e.preventDefault();}
     return;
   }
@@ -1019,7 +1181,7 @@ document.addEventListener('keydown',e=>{
   const acts={ArrowLeft:()=>moveCol(-1),ArrowRight:()=>moveCol(1,true),ArrowUp:()=>moveStr(-1),ArrowDown:()=>moveStr(1),
     ' ':()=>moveCol(1,true),Enter:()=>moveCol(1,true),Delete:clearCell,Backspace:clearCell,Insert:()=>insertCol(1),
     x:setDead,X:setDead,h:()=>setTech('h'),p:()=>setTech('p'),'/':()=>setTech('/'),'\\':()=>setTech('\\'),b:()=>setTech('b'),'~':()=>toggleFlag('vb'),
-    g:()=>toggleFlag('g'),m:()=>setMark('pm'),l:()=>setMark('lr'),r:()=>toggleCol('rest'),'.':()=>toggleCol('dot')};
+    g:()=>toggleFlag('g'),m:()=>setMark('pm'),l:()=>setMark('lr'),r:()=>toggleCol('rest'),'.':()=>toggleCol('dot'),d:()=>repeatPrev(false),D:()=>repeatPrev(true)};
   if(acts[k]){acts[k]();e.preventDefault();}
 });
 
@@ -1058,7 +1220,7 @@ function asciiTab(){
   const flushChunk=()=>{
     if(!chunk.length)return;
     const lead=pad+1;const top=[],chordL=[];
-    let line1=' '.repeat(lead),line2=' '.repeat(lead),line3=' '.repeat(lead);const rowStr=Array.from({length:n},(_,s)=>names[s].padEnd(pad)+'');
+    let line1=' '.repeat(lead),line2=' '.repeat(lead),line3=' '.repeat(lead),line4=' '.repeat(lead);const rowStr=Array.from({length:n},(_,s)=>names[s].padEnd(pad)+'');
     chunk.forEach((mm,k)=>{
       const b=bar(mm.mi),off=rowStr[0].length;
       for(let s=0;s<n;s++)rowStr[s]+=b;
@@ -1069,30 +1231,38 @@ function asciiTab(){
       });
       if(lab){const at=base;line1=line1.padEnd(at)+lab;}
       if(mm.m.ly){line3=line3.padEnd(base)+mm.m.ly;}
+      mm.m.cols.forEach((c,ci)=>{if(c.st){const at=base+mm.starts[ci];line4=line4.padEnd(at)+(c.st==='d'?'v':c.st==='u'?'^':'p')+' ';}});
       for(let s=0;s<n;s++)rowStr[s]+=mm.rows[s];
       if(k===chunk.length-1){const eb=bar(mm.mi+1);for(let s=0;s<n;s++)rowStr[s]+=eb;}
     });
     if(line1.trim())out.push(line1.replace(/\s+$/,''));
     if(line2.trim())out.push(line2.replace(/\s+$/,''));
     if(line3.trim())out.push(line3.replace(/\s+$/,''));
-    rowStr.forEach(r=>out.push(r));out.push('');chunk=[];used=0;
+    rowStr.forEach(r=>out.push(r));
+    if(line4.trim())out.push(line4.replace(/\s+$/,'')+'   (v = bas, ^ = haut, p = pincé)');
+    out.push('');chunk=[];used=0;
   };
   meas.forEach(mm=>{const need=mm.len+1;if(chunk.length&&used+need>LIMIT)flushChunk();chunk.push(mm);used+=need;});
   flushChunk();
   return out.join('\n');
 }
-function exportTxt(){
-  const blob=new Blob([asciiTab()],{type:'text/plain;charset=utf-8'});offerDownload(blob,fileBase()+'.txt');
+function asciiAll(all){
+  if(!all||song.tracks.length<2)return asciiTab();
+  return song.tracks.map(t=>'##### '+t.name+' ('+INSTR[t.inst].label+') #####\n\n'+withDoc(t.doc,asciiTab)).join('\n\n');
+}
+function exportTxt(all){
+  const blob=new Blob([asciiAll(all)],{type:'text/plain;charset=utf-8'});offerDownload(blob,exportBase(all)+'.txt');
 }
 
 /* =====================  PAGES (IMPRESSION / PDF)  ===================== */
 const PW=595.28,PH=841.89;
-function buildPages(){
+function buildBodies(){
   const ML=34,MT=34,MB=44,W=PW-2*ML,m=doc.meta;
   const savedLay=LAY;LAY=layout(W,false);
   const L=LAY,pages=[];let cur_=[],y=MT;
   cur_.push(`<text x="${PW/2}" y="${y+22}" font-size="25" text-anchor="middle" font-family="${SERIF}">${esc(m.title)}</text>`);y+=32;
   if(m.artist){cur_.push(`<text x="${PW/2}" y="${y+10}" font-size="13" text-anchor="middle" font-family="${SERIF}">${esc(m.artist)}</text>`);y+=18;}
+  {const trk=song.tracks.find(t=>t.doc===doc);if(song.tracks.length>1&&trk){cur_.push(`<text x="${PW/2}" y="${y+11}" font-size="12" font-weight="bold" text-anchor="middle" font-family="${F}">${esc(trk.name)} · ${esc(INSTR[trk.inst].label)}</text>`);y+=18;}}
   if(m.site){cur_.push(`<text x="${PW/2}" y="${y+8}" font-size="9" text-anchor="middle" letter-spacing=".5" font-family="${SERIF}">${esc(m.site.toUpperCase())}</text>`);y+=14;}
   cur_.push(`<text x="${PW/2}" y="${y+8}" font-size="9" text-anchor="middle" fill="#444" font-family="${F}">Accordage : ${esc(tuningLabel())}${m.capo?'  ·  Capo '+m.capo:''}</text>`);y+=22;
   let sysOnPage=0;
@@ -1102,12 +1272,19 @@ function buildPages(){
   });
   pages.push(cur_);
   LAY=savedLay;
+  return pages;
+}
+function buildPages(all){
+  const doAll=all&&song.tracks.length>1;
+  return wrapPages(doAll?[].concat(...song.tracks.map(t=>withDoc(t.doc,buildBodies))):buildBodies());
+}
+function wrapPages(pages){
   return pages.map((p,i)=>`<svg xmlns="http://www.w3.org/2000/svg" width="${PW}" height="${PH}" viewBox="0 0 ${PW} ${PH}"><rect width="${PW}" height="${PH}" fill="#fff"/>${p.join('')}<text x="${PW/2}" y="${PH-22}" font-size="8.5" text-anchor="middle" fill="#666" font-family="${F}">${pages.length>1?'Page '+(i+1)+' / '+pages.length:''}</text></svg>`);
 }
-function printDoc(){
+function printDoc(all){
   closeModal();
   if(!window.print){toast('Impression indisponible ici : utilisez « Télécharger le PDF »');return;}
-  $('printRoot').innerHTML=buildPages().join('');
+  $('printRoot').innerHTML=buildPages(all).join('');
   setTimeout(()=>{window.print();},100);
 }
 window.addEventListener('afterprint',()=>{$('printRoot').innerHTML='';});
@@ -1140,12 +1317,12 @@ function makePDF(pages){ // pages : [{w,h,bytes}] — JPEG pleine page
   push(`trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xr}\n%%EOF`);
   return new Blob(parts,{type:'application/pdf'});
 }
-async function exportPDF(){
+async function exportPDF(all){
   modal('<h3>Création du PDF…</h3><p>Un instant.</p>');
   try{
-    const svgs=buildPages(),out=[],sc=2.6,w=Math.round(PW*sc),h=Math.round(PH*sc);
+    const svgs=buildPages(all),out=[],sc=2.6,w=Math.round(PW*sc),h=Math.round(PH*sc);
     for(const s of svgs)out.push({w,h,bytes:await svgToJpeg(s,w,h)});
-    offerDownload(makePDF(out),fileBase()+'.pdf');
+    offerDownload(makePDF(out),exportBase(all)+'.pdf');
   }catch(e){modal(`<h3>Échec du PDF</h3><p>Le navigateur n'a pas pu créer le PDF. Essayez « Imprimer / PDF vectoriel ».</p><div class="mrow"><button class="ghost" onclick="closeModal()">OK</button></div>`);}
 }
 
@@ -1212,18 +1389,29 @@ function scheduleNote(when,dur,cell,si,legato,nextCell,c){
 function togglePlay(){playing?stopPlay():startPlay();}
 function startPlay(){
   try{ensureAudio();}catch(e){toast('Audio indisponible sur cet appareil');return;}
-  const{evs,total}=buildPlay(sel.m);if(!evs.length)return;
-  const t0=audio.currentTime+.15,last=[];
-  evs.forEach(ev=>{
-    if(!ev.c.rest)ev.c.n.forEach((cell,si)=>{
-      if(!cell)return;
-      const lp=last[si],legato=!!(lp&&(TECHCH[lp.t]));
-      const nx=findNextInEvs(evs,ev,si);
-      scheduleNote(t0+ev.t,ev.dur,cell,si,legato,nx,ev.c);
+  const t0=audio.currentTime+.15;let total=0,mine=null;
+  song.tracks.forEach((tr,ti)=>withDoc(tr.doc,()=>{
+    if(!doc.measures.length)return;
+    const{evs,total:tt}=buildPlay(Math.min(sel.m,doc.measures.length-1));
+    if(ti===song.active)mine=evs;
+    if(!tr.mute||ti===song.active)total=Math.max(total,tt);
+    if(tr.mute)return;
+    const last=[];
+    evs.forEach(ev=>{
+      if(!ev.c.rest)ev.c.n.forEach((cell,si)=>{
+        if(!cell)return;
+        const lp=last[si],legato=!!(lp&&(TECHCH[lp.t]));
+        const nx=findNextInEvs(evs,ev,si);
+        let off=0;
+        if(ev.c.st==='d'||ev.c.st==='u'){const idx=ev.c.n.map((x,k)=>x?k:-1).filter(k=>k>=0);const lowFirst=ev.c.st==='d'?idx.slice().reverse():idx;off=Math.max(0,lowFirst.indexOf(si))*.022;}
+        scheduleNote(t0+ev.t+off,ev.dur,cell,si,legato,nx,ev.c);
+      });
+      ev.c.n.forEach((cell,si)=>{if(cell)last[si]=cell;});
     });
-    ev.c.n.forEach((cell,si)=>{if(cell)last[si]=cell;});
-  });
-  playing=true;playEvs=evs;playT0=t0;playTotal=total;$('bPlay').textContent='⏹';$('bPlay').classList.add('playing');
+  }));
+  if(!mine||!mine.length)return;
+  playing=true;playEvs=mine;playT0=t0;playTotal=total;$('bPlay').textContent='⏹';$('bPlay').classList.add('playing');
+  if(song.tracks.length>1)toast('Lecture : '+song.tracks.filter(t=>!t.mute).length+' tablature(s) ensemble');
   let k=0;
   const tick=()=>{
     if(!playing)return;
@@ -1255,7 +1443,7 @@ function showPlay(mi,ci){
 
 /* =====================  TABLATURES EMBARQUÉES (importées de l'ancienne appli)  ===================== */
 const SEED=[{"name":"Romain Axisa - 75 battements par minute","legacy":{"headers":{"title":"Titre de la chanson","artist":"Nom de l'Artiste","website":"WWW.TON-SITE.COM"},"systemsCount":5,"textInputs":["","",""," 2x 13 16 8 c'est normal",""],"fretInputs":["8","","11","","10","","","","8","","","","","","8","","8","","","","","","","","10","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","8p9h8/7","8/10","","8/10","","","","","","","","","","8/10/12","8/10/7","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","16","18","","","15","16","","","","","13","","","","12","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","13","15","","","12","13","","","","","10","","","","8","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","9","11","","","8","9","","","","","7","","","","5","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","6","8","","","","","","","","","4","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","16","18","","","15","16","","","","","15","","","","13","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","13","15","","","11","13","","","","","12","","","","9","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","10","11","","","8","10","","","","","8","","","","7","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","8","10","","","","","","","","","8","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","17","20","","","16","19","","","","","13","","","","12","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","15","18","","","13","16","","","","","10","","","","8","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","13","16","","","10","12","","","","","8","","","","5","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","7","9","","","","","","","","","4","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","4","5","","4","5","7","","7","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","5","7","8","","7","8","10","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","8","","","8","9","","8","10","","","10","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","7","","8","10","11","","8","9","","","","","","8"]},"title":"75 battements par minute","artist":"Romain Axisa","dropEmpty":true},{"name":"Slow Blues Lead Guitar","legacy":{"headers":{"title":"Slow Blues Lead Guitar","artist":"Nom de l'Artiste","website":"WWW.TON-SITE.COM"},"systemsCount":14,"textInputs":["","","","","","","","","","","","","",""],"fretInputs":["","","","","","","","","","","","","","","","","","","","","","","","","9","","","","","9","","11","7","","","","","7","","7","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","11","","9","","","","","","7","","7","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","9","","","","","","","","7","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","11","","","","9","7","","","7","","","","7","5","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","7","","9","","","","","","5","","5","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","9","","7","","","","","","5","","5","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","7","","9","","","","","","5","","5","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","7","","","","","","","","5","","7","","","","","","","","5","","","","","","5","","","","","5","","5","","","","","","","","","","","","","","","","","5","","","","","5","","4","","","","","","","","","","","","","","","","","","","","","","5","","5","","","","","","","","","","","","","","","","","","","","","","4","","3","","","","","","","","","","","","","","","","","","","","","","5","","5","","","","","","","","","","","","","","","","","","","","","","3","","2","","","","","","","","","","","","","","","","","","","","","","","","","","","","","5↑","","","","","","","","5↑","","","","","","","5/7","","","","","","","","","","","7","","","","","","","","","","10↑","","","8↑","","","","","","","","","","10","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","8","","10","","8","","","8/10","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","10↑","","8↑","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","10","10","10","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","10","","","","","","","9/11","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","10","","","12","","10","10","","","","","","11","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","12↑","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","8↑","","","","","","","","7↑","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","5","","","","","","","","","8","5","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","5","","","","","","","7","","5↓","","","","","","","","","7","","","","","","","","","","","","","","","","","","","","","","8↑","","","","","","","","7↑","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","5","","","","","","","","","8","5","","","5","","","","","","","7","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","5","","7↑","7","","5↓","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","7","","","","","","7","","","","","","","","","","","","","","","","","","","","","","","","","","","5","","7","5","","","","5h6","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","7","","5","","","","8","10↓","","7","","","","8/10","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","8","","","","","10↓","8","10","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","8","","","","","","","","","10","","","","","","","","","9","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","10/11","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","10","","12","","12↑↓","","","10h11","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","10","","10h12-10","","","","","","","12","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","5","","","","","","","","8","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","5","","5","","5","","","","7","","6","","5","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","5↑","","","","","","","","5↑","","","","","","","5/7","","","","","","","","","","","","7","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","5","","","","","","","5","","8/10","","","","","5h6","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","10↑","10","8","","","","","","","","","10","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","9\\7","5","","","7↑","7","7↑","","","","7","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","5 7","5h6","","","","","","","","","7","","7","6","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","5","","","7","7","7","","","","","7/9","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","7\\5","","","","","","7","9","","","","","","7/9","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","7↑","7","5","","","","","","","","","7","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","7↑","7","5 7","5h6","","","","","","","","","7","","","","","","","","","","","","","","","","","","","","17\\10","","7","7","","7","7","","","7/9","","","8/9","","","8/9","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","7","","","","7","","7","7","","","","","","8/9","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","5","5","","5","5","","5","5/7","","","6/7","","","6/7","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","5","5","","","","","","","","","","","","","","","","","7↑","7","5","","","","","","","","","7","","","","","","","","","","","","","","","","","","","","5","8/10","","","","","","5","","","","","","","5h6","","","","","9\\7","5","","","","","","","","","7","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","","5","","","","","","","","7","","","","","","","","6","","","","5","6","7","","7"]}}];
-const measEmpty=m=>!m.label&&!m.ch&&!m.ly&&!m.volta&&!m.rs&&!m.re&&!(m.tempo>0)&&m.cols.every(c=>!c.ch&&!c.mk&&!c.rest&&c.n.every(x=>!x));
+const measEmpty=m=>!m.label&&!m.ch&&!m.ly&&!m.volta&&!m.rs&&!m.re&&!(m.tempo>0)&&m.cols.every(c=>!c.ch&&!c.mk&&!c.st&&!c.rest&&c.n.every(x=>!x));
 const notesOf=d=>JSON.stringify((d.measures||[]).filter(m=>!measEmpty(m)).map(m=>m.cols.map(c=>c.n)));
 const sameNotes=(a,b)=>notesOf(a)===notesOf(b);
 function seedBuild(sd){
@@ -1291,20 +1479,21 @@ function init(){
   buildStaticUI();bindHeader();
   const seeded=seedTabs();
   let loaded=null;
-  try{const raw=LS.get('tabpro.current');if(raw)loaded=normalizeDoc(JSON.parse(raw));}catch(e){loaded=null;}
+  try{const raw=LS.get('tabpro.current');if(raw)loaded=normalizeSong(JSON.parse(raw));}catch(e){loaded=null;}
   try{ // réparation du document ouvert (Axisa) : retire les mesures vides de remplissage si le contenu est celui d'origine
     if(loaded&&!LS.get('tabpro.fix2')){
       const sd=SEED.find(x=>x.dropEmpty);
-      if(sd&&loaded.meta.title===sd.title&&loaded.measures.some(measEmpty)){
-        const ref=seedBuild(sd);if(sameNotes(loaded,ref))loaded.measures=ref.measures;
+      const d0=loaded.tracks[0].doc;
+      if(sd&&loaded.tracks.length===1&&d0.meta.title===sd.title&&d0.measures.some(measEmpty)){
+        const ref=seedBuild(sd);if(sameNotes(d0,ref))d0.measures=ref.measures;
       }
       LS.set('tabpro.fix2','1');
     }
   }catch(e){}
-  doc=loaded||makeDoc(8,STD6,'4/4');
+  setSong(loaded||wrapSong(makeDoc(8,STD6,'4/4')));
   syncHeader();clampSel();render();updateUndo();
   setTimeout(render,60);
-  if(seeded)setTimeout(()=>toast(seeded+' tablatures ajoutées : ☰ › Mes tablatures'),600);
+  if(seeded)setTimeout(()=>toast(seeded+' morceaux ajoutés : ☰ › Mes morceaux'),600);
 }
 init();
 </script>
